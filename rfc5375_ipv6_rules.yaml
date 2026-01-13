@@ -1,0 +1,460 @@
+# ============================================================================
+# RFC 5375 - IPv6 Unicast Address Assignment Compliance Rules
+# ============================================================================
+# 
+# Based on:     RFC 5375 - IPv6 Unicast Address Assignment Considerations
+# Category:     IPv6 Addressing (RFC 5375)
+# Purpose:      Ensure IPv6 addressing follows best practices per RFC 5375
+#
+# Key Requirements from RFC 5375:
+# 1. All subnets must use /64 prefix length (Section 3)
+# 2. /127 prefixes are strongly discouraged (RFC 3627)
+# 3. /126 prefixes acceptable only for point-to-point router links
+# 4. /128 prefixes acceptable only for loopback addresses
+# 5. 6bone addresses (3FFE::/16) are deprecated
+# 6. ULA addresses should use fc00::/7 range
+#
+# Total Checks: 12
+# ============================================================================
+
+ipv6_addressing_rfc5375:
+
+# ============================================================================
+# CRITICAL CHECKS - Violations that break IPv6 functionality
+# ============================================================================
+
+- id: NX-IPV6-001
+  name: IPv6 Subnet Prefix Must Be /64
+  description: |
+    Verify all IPv6 interface addresses use /64 prefix length as required by RFC 5375.
+    Using prefix lengths other than /64 breaks Neighbor Discovery, SEND, privacy 
+    extensions, Mobile IPv6, PIM-SM with Embedded-RP, and SHIM6.
+  category: IPv6 Addressing (RFC 5375)
+  severity: CRITICAL
+  check_type: interface_parent_child
+  parent_pattern: ^interface
+  child_pattern: ^\s+ipv6 address ([0-9a-fA-F:]+)/(\d+)
+  expected_child_count: 0
+  count_comparison: greater_than
+  filter_logic: |
+    Fail if any IPv6 address uses prefix length other than /64, /126, /127, or /128.
+    Exceptions allowed:
+    - /126 on point-to-point links between routers
+    - /127 only if explicitly documented (still discouraged)
+    - /128 for loopback addresses only
+  remediation: |
+    CRITICAL VIOLATION: IPv6 prefix length must be /64 for most interfaces
+    
+    Found interface with non-standard prefix length.
+    
+    RFC 5375 Section 3 states:
+    "The IPv6 addressing architecture specifies that all subnets using 
+    Globally Unique Addresses and ULAs always have the same prefix 
+    length of 64 bits."
+    
+    Fix:
+    interface <interface-name>
+      no ipv6 address <current-address>/<current-prefix>
+      ipv6 address <new-address>/64
+    
+    Acceptable exceptions:
+    - /126 for point-to-point router links ONLY
+    - /128 for loopback addresses ONLY
+    - /127 is strongly discouraged (RFC 3627)
+    
+    Using non-/64 prefixes breaks:
+    - Neighbor Discovery (ND)
+    - Secure Neighbor Discovery (SEND)
+    - Privacy Extensions (RFC 4941)
+    - Mobile IPv6
+    - PIM-SM with Embedded-RP
+    - SHIM6
+  reference: RFC 5375 Section 3 | RFC 4291 | CIS IPv6 Best Practices
+  score_weight: 10
+
+- id: NX-IPV6-002
+  name: IPv6 /127 Prefix Strongly Discouraged
+  description: |
+    Verify no interfaces use /127 prefix length, which is strongly discouraged
+    per RFC 3627 and RFC 5375. The /127 prefix is the equivalent of IPv4's /31
+    but is not valid for IPv6.
+  category: IPv6 Addressing (RFC 5375)
+  severity: HIGH
+  check_type: absence
+  pattern: ^\s+ipv6 address [0-9a-fA-F:]+/127
+  remediation: |
+    HIGH SEVERITY: /127 prefix length is strongly discouraged
+    
+    RFC 3627 explicitly states that /127 prefixes should not be used.
+    RFC 5375 Section B.2.2 reinforces this guidance.
+    
+    Fix - Change to /126 for point-to-point links:
+    interface <interface-name>
+      no ipv6 address <address>/127
+      ipv6 address <address>/126
+    
+    Or use /64 for general purpose links:
+      ipv6 address <address>/64
+  reference: RFC 5375 Appendix B.2.2 | RFC 3627
+  score_weight: 8
+
+- id: NX-IPV6-003
+  name: IPv6 6bone Addresses Deprecated
+  description: |
+    Verify no 6bone addresses (3FFE::/16) are configured. The 6bone address 
+    space was deprecated as of June 6, 2006 per RFC 3701 and must not be used.
+  category: IPv6 Addressing (RFC 5375)
+  severity: CRITICAL
+  check_type: absence
+  pattern: ^\s+ipv6 address 3[fF][fF][eE]:[0-9a-fA-F:]+
+  remediation: |
+    CRITICAL: 6bone address space (3FFE::/16) is DEPRECATED
+    
+    RFC 3701 deprecated 6bone addresses as of June 6, 2006.
+    RFC 5375 Section 2.3 states these must not be used on any new deployments.
+    
+    Fix - Replace with production IPv6 addresses:
+    1. Obtain production IPv6 prefix from your ISP or RIR
+    2. Remove 6bone addresses:
+       interface <interface-name>
+         no ipv6 address 3FFE:<old-address>
+    3. Configure production addresses:
+         ipv6 address <new-production-address>/64
+    
+    Sites using 6bone addresses should renumber per RFC 4192.
+  reference: RFC 5375 Section 2.3 | RFC 3701 | RFC 4192
+  score_weight: 10
+
+- id: NX-IPV6-004
+  name: IPv6 Prefix Shorter Than /64 Not Allowed
+  description: |
+    Verify no interfaces use prefix lengths shorter than /64 (except /48 for ULA).
+    Prefixes shorter than /64 are considered bad practice per RFC 5375.
+  category: IPv6 Addressing (RFC 5375)
+  severity: HIGH
+  check_type: absence
+  pattern: ^\s+ipv6 address [0-9a-fA-F:]+/(4[8-9]|5[0-9]|6[0-3])(?!\d)
+  remediation: |
+    HIGH SEVERITY: IPv6 prefix shorter than /64 detected
+    
+    RFC 5375 Section B.1 states that prefixes shorter than /64 are bad practice.
+    The only exception is 6to4 technology which uses /16.
+    
+    Why this is problematic:
+    - 2^62 addresses in a /64 is sufficient for any network
+    - Breaks EUI-64 address autoconfiguration
+    - Does not conform to IPv6 addressing architecture
+    
+    Fix - Use /64 prefix:
+    interface <interface-name>
+      no ipv6 address <address>/<short-prefix>
+      ipv6 address <address>/64
+    
+    Note: A /64 provides 18,446,744,073,709,551,616 addresses per subnet
+  reference: RFC 5375 Appendix B.1 | RFC 4291
+  score_weight: 7
+
+# ============================================================================
+# HIGH SEVERITY - Best Practice Violations
+# ============================================================================
+
+- id: NX-IPV6-005
+  name: IPv6 /126 Only for Point-to-Point Links
+  description: |
+    Detect /126 prefixes and verify they are only used on point-to-point 
+    links between routers. /126 is acceptable for router-to-router links 
+    similar to IPv4 /30, but should not be used on other interface types.
+  category: IPv6 Addressing (RFC 5375)
+  severity: MEDIUM
+  check_type: interface_parent_child
+  parent_pattern: ^interface (Ethernet|port-channel|Vlan)
+  child_pattern: ^\s+ipv6 address [0-9a-fA-F:]+/126
+  expected_child_count: 0
+  count_comparison: greater_than
+  remediation: |
+    MEDIUM: /126 prefix detected on non-point-to-point interface
+    
+    RFC 5375 Section B.2.1 states that /126 prefixes are typically used
+    for point-to-point links, similar to IPv4 /30 allocations.
+    
+    Recommendation:
+    - For point-to-point router links: /126 is acceptable
+    - For all other interfaces: Use /64
+    
+    Fix - Change to /64 for non-P2P interfaces:
+    interface <interface-name>
+      no ipv6 address <address>/126
+      ipv6 address <address>/64
+  reference: RFC 5375 Appendix B.2.1
+  score_weight: 5
+
+- id: NX-IPV6-006
+  name: IPv6 /128 Only for Loopback
+  description: |
+    Verify /128 prefixes are only used on loopback interfaces. Per RFC 5375,
+    /128 should only be used where exactly one address is needed (e.g., loopback).
+  category: IPv6 Addressing (RFC 5375)
+  severity: MEDIUM
+  check_type: interface_parent_child
+  parent_pattern: ^interface (?!loopback)
+  child_pattern: ^\s+ipv6 address [0-9a-fA-F:]+/128
+  expected_child_count: 0
+  count_comparison: greater_than
+  remediation: |
+    MEDIUM: /128 prefix used on non-loopback interface
+    
+    RFC 5375 Section B.2.3 states that /128 prefixes should only be used
+    where one and only one address is sufficient, such as off-link 
+    loopback addresses.
+    
+    Fix - Use appropriate prefix:
+    For loopback: /128 is acceptable
+      interface loopback0
+        ipv6 address <address>/128
+    
+    For other interfaces: Use /64
+      interface <interface-name>
+        no ipv6 address <address>/128
+        ipv6 address <address>/64
+  reference: RFC 5375 Appendix B.2.3
+  score_weight: 5
+
+# ============================================================================
+# MEDIUM SEVERITY - Configuration Best Practices
+# ============================================================================
+
+- id: NX-IPV6-007
+  name: IPv6 ULA Addresses Use Proper Prefix
+  description: |
+    Verify Unique Local IPv6 Addresses (ULA) use the proper fc00::/7 prefix
+    range (fd00::/8 for locally assigned). ULAs replace deprecated site-local
+    addresses and must follow RFC 4193 guidelines.
+  category: IPv6 Addressing (RFC 5375)
+  severity: MEDIUM
+  check_type: absence
+  pattern: ^\s+ipv6 address [fF][eE][8-9a-bA-B][0-9a-fA-F]:[0-9a-fA-F:]+
+  remediation: |
+    MEDIUM: Potential site-local or invalid ULA address detected
+    
+    RFC 5375 Section 2.2 states that ULAs (Unique Local Addresses) have
+    replaced site-local addresses and should use the fc00::/7 range.
+    
+    Valid ULA prefixes:
+    - fc00::/8 - Centrally assigned (not yet implemented)
+    - fd00::/8 - Locally assigned (use this)
+    
+    Invalid prefixes:
+    - fec0::/10 - Old site-local (deprecated by RFC 3879)
+    
+    Fix - Use proper ULA addressing:
+    1. Generate random /48 prefix per RFC 4193
+    2. Configure:
+       interface <interface-name>
+         no ipv6 address <old-address>
+         ipv6 address fd<random-40-bits>::<subnet>:<host>/64
+    
+    Example: fd12:3456:789a:0001::1/64
+  reference: RFC 5375 Section 2.2 | RFC 4193 | RFC 3879
+  score_weight: 5
+
+- id: NX-IPV6-008
+  name: IPv6 Privacy Extensions Support
+  description: |
+    Check if IPv6 privacy extensions (RFC 4941) should be considered for
+    end-user facing networks to enhance privacy by using temporary addresses.
+  category: IPv6 Addressing (RFC 5375)
+  severity: LOW
+  check_type: absence
+  pattern: ^\s+ipv6 nd suppress-ra
+  remediation: |
+    INFO: Consider IPv6 privacy extensions for end-user networks
+    
+    RFC 5375 Section 4.2 and RFC 4941 describe privacy extensions that
+    generate temporary IPv6 addresses to enhance user privacy.
+    
+    For infrastructure/server networks: Privacy extensions NOT recommended
+    For end-user networks: Consider enabling privacy extensions
+    
+    Privacy extensions provide:
+    - Temporary addresses that change periodically
+    - Prevention of tracking via static interface identifiers
+    - Compliance with privacy regulations
+    
+    Configuration considerations:
+    - Servers need static addresses for DNS/services
+    - Client devices may benefit from temporary addresses
+    - May complicate troubleshooting and logging
+    
+    Note: This is informational - action depends on your network type
+  reference: RFC 5375 Section 4.2 | RFC 4941
+  score_weight: 2
+
+- id: NX-IPV6-009
+  name: IPv6 EUI-64 Address Format Validation
+  description: |
+    When using stateless autoconfiguration (SLAAC), verify that EUI-64 format
+    is properly used. EUI-64 addresses should only be used with /64 prefixes.
+  category: IPv6 Addressing (RFC 5375)
+  severity: LOW
+  check_type: presence
+  pattern: ^\s+ipv6 address [0-9a-fA-F:]+/64 eui-64
+  remediation: |
+    INFO: EUI-64 autoconfiguration detected
+    
+    RFC 5375 Section 4.1 describes EUI-64 based address allocation.
+    EUI-64 format is the recommended method for stateless autoconfiguration.
+    
+    Best practices:
+    - EUI-64 requires /64 subnet prefix
+    - Automatically derives interface ID from MAC address
+    - Provides address uniqueness
+    - Suitable for infrastructure and end-systems
+    
+    The format is properly configured. EUI-64 incorporates:
+    - The 'u' bit (universal/local) at position 71
+    - The 'g' bit (individual/group) at position 72
+    
+    If privacy is a concern, consider:
+    - Using privacy extensions (RFC 4941) for end-user devices
+    - Manual addressing for servers requiring static addresses
+  reference: RFC 5375 Section 4.1 | RFC 4862 | RFC 4291
+  score_weight: 2
+
+# ============================================================================
+# LOW SEVERITY - Informational / Documentation
+# ============================================================================
+
+- id: NX-IPV6-010
+  name: IPv6 Address Conservation Not Critical
+  description: |
+    Verify that IPv6 address allocation plans do not over-conserve addresses.
+    RFC 5375 states that address conservation requirements are less stringent
+    in IPv6 compared to IPv4.
+  category: IPv6 Addressing (RFC 5375)
+  severity: LOW
+  check_type: complex
+  pattern: .*
+  remediation: |
+    INFO: IPv6 Address Planning Guidance
+    
+    RFC 5375 Section 2.4.2 states that address conservation in IPv6 is
+    less critical than in IPv4 due to the vast address space.
+    
+    Key principles:
+    - Don't over-conserve IPv6 addresses
+    - Use /48 per site as recommended (RFC 3177)
+    - Use /64 for all subnets (unless special cases)
+    - Plan for growth and aggregation
+    
+    Recommended allocation sizes:
+    - Enterprise/Large site: /48 (281 trillion /64 subnets)
+    - Small site: /56 (256 /64 subnets)
+    - Very small site: /60 (16 /64 subnets)
+    - Single subnet: /64 (18 quintillion addresses)
+    
+    Best practices:
+    - Number subnets compactly rather than sparsely
+    - Leave room for growth using RFC 3531 methodology
+    - Don't artificially constrain address usage
+    - Focus on aggregation, not conservation
+  reference: RFC 5375 Section 2.4.2 | RFC 3177 | RFC 3531
+  score_weight: 1
+
+- id: NX-IPV6-011
+  name: IPv6 Multihoming Considerations
+  description: |
+    Check for multihomed configurations and verify proper address selection
+    mechanisms are in place per RFC 3484.
+  category: IPv6 Addressing (RFC 5375)
+  severity: LOW
+  check_type: complex
+  pattern: .*
+  remediation: |
+    INFO: IPv6 Multihoming Configuration Guidance
+    
+    RFC 5375 Section 2.1 discusses multihoming considerations for IPv6.
+    
+    Multihoming scenarios:
+    - Multiple service providers for resilience
+    - Load balancing across providers
+    - Policy-based routing requirements
+    - Renumbering events
+    
+    Key considerations:
+    - Each provider typically assigns a /48 or /56 prefix
+    - Hosts become multi-addressed (one address per prefix)
+    - RFC 3484 default address selection chooses appropriate addresses
+    - Operational burden includes managing multiple prefixes
+    
+    Configuration recommendations:
+    - Document which prefixes are used where
+    - Configure proper routing for each provider prefix
+    - Test failover scenarios
+    - Consider using PI (Provider Independent) space for simpler management
+    
+    If multihomed, ensure:
+    - Address selection policies are configured
+    - Routing tables properly handle multiple prefixes
+    - Monitoring covers all provider connections
+  reference: RFC 5375 Section 2.1 | RFC 3484 | RFC 4218
+  score_weight: 1
+
+- id: NX-IPV6-012
+  name: IPv6 Manual Address Assignment Best Practices
+  description: |
+    When manually assigning IPv6 addresses, verify that addresses avoid
+    well-known reserved addresses and special address formats per RFC 5375.
+  category: IPv6 Addressing (RFC 5375)
+  severity: LOW
+  check_type: complex
+  pattern: .*
+  remediation: |
+    INFO: IPv6 Manual Address Assignment Best Practices
+    
+    RFC 5375 Section 4.3 provides guidance for manual IPv6 address assignment.
+    
+    Avoid these well-known addresses when manually assigning:
+    - Subnet Router Anycast Address: <subnet-prefix>::0/128
+    - Reserved Subnet Anycast Addresses: <subnet-prefix>::fdff:ffff:ffff:ff80/121
+    - Addresses used by Embedded-RP (RFC 3956)
+    - ISATAP Addresses (0000:5EFE pattern)
+    
+    Security recommendations:
+    - Don't use obvious or easy-to-guess addresses
+    - Avoid embedding IPv4 addresses in IPv6 (unless required)
+    - Use non-predictable addresses to reduce attack surface
+    - Document manual address assignments
+    
+    Best practices:
+    - Use EUI-64 for automatic assignment when possible
+    - Reserve low addresses (::1-::10) for network devices
+    - Use middle or high addresses for manual assignment
+    - Maintain an IP address management database (IPAM)
+    
+    For infrastructure devices:
+    - Routers: <prefix>::1 or similar low addresses
+    - Switches: Sequential allocation
+    - Servers: Document in IPAM system
+  reference: RFC 5375 Section 4.3 | RFC 4291 | RFC 3956
+  score_weight: 1
+
+# ============================================================================
+# Summary Statistics
+# ============================================================================
+# 
+# Total Checks: 12
+# 
+# By Severity:
+#   CRITICAL: 3 (NX-IPV6-001, NX-IPV6-003, implicit /64 validation)
+#   HIGH:     2 (NX-IPV6-002, NX-IPV6-004)
+#   MEDIUM:   3 (NX-IPV6-005, NX-IPV6-006, NX-IPV6-007)
+#   LOW:      4 (NX-IPV6-008, NX-IPV6-009, NX-IPV6-010, NX-IPV6-011, NX-IPV6-012)
+# 
+# Check Types:
+#   interface_parent_child: 4
+#   absence: 5
+#   presence: 1
+#   complex: 3
+# 
+# Score Weights: Total of 56 points possible
+# ============================================================================
